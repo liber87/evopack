@@ -1,4 +1,4 @@
-<?
+<?php
 $_lang['evopack_module_title'] = 'Модуль создания установочных пакетов';
 $_lang['evopack_module_h1'] = 'Создание установочных пакетов';
 $_lang['evopack_module_main'] = 'Основное';
@@ -9,7 +9,12 @@ $_lang['evopack_module_build_a_package'] = 'Сформировать пакет'
 $_lang['evopack_module_no_formated_package'] = 'Сформированных пакетов нет';
 $_lang['evopack_module_options'] = 'Опции';
 $_lang['evopack_module_save_property_values'] = 'Сохранять значения параметров плагинов, сниппетов, модулей';
-
-// Dev Out
-$_lang['evopack_module_devout_1'] = 'Пока только содержимое...(';
-?>
+$_lang['evopack_module_tables'] = 'Таблицы БД';
+$_lang['evopack_module_tables_hint'] = 'Отмеченные таблицы попадут в install/setup.data.sql и установятся вместе с пакетом, если пользователь согласится на установку демо-данных. Внимание: таблицы с такими именами на целевом сайте будут удалены и пересозданы (в дампе есть DROP TABLE IF EXISTS).';
+$_lang['evopack_module_select_all'] = 'Выбрать все';
+$_lang['evopack_module_no_category'] = 'Без категории';
+$_lang['evopack_module_package_created'] = 'Пакет создан: ';
+$_lang['evopack_module_nothing_selected'] = 'Ничего не выбрано: отметьте хотя бы один элемент, файл или таблицу.';
+$_lang['evopack_module_nothing_dumped'] = 'Ни одна из выбранных таблиц не найдена в базе.';
+$_lang['evopack_module_zip_error'] = 'Не удалось создать zip-архив.';
+$_lang['evopack_module_table_protected'] = 'Служебная таблица — в пакеты не включается';
