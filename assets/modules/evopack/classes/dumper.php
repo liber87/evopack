@@ -1,361 +1,170 @@
 <?php
-
-/*
-* @package  MySQLdumper
-* @version  1.0
-* @author   Dennis Mozes <opensource@mosix.nl>
-* @url		http://www.mosix.nl/mysqldumper
-* @since    PHP 4.0
-* @copyright Dennis Mozes
-* @license GNU/LGPL License: http://www.gnu.org/copyleft/lgpl.html
-*
-* Modified by Raymond for use with this module
-*
-**/
+/**
+ * MySQLdumper, адаптированный для EvoPack.
+ *
+ * Оригинал: Dennis Mozes (mosix.nl), позже дорабатывался под backup-модуль MODX Evolution.
+ * Переработан под EvoPack:
+ *  - дамп пишется сразу в целевой файл (install/setup.data.sql), без временного
+ *    файла в web-доступной assets/backup/;
+ *  - плейсхолдер {PREFIX} подставляется на этапе генерации запросов, а не слепым
+ *    str_replace по готовому дампу (раньше можно было испортить данные, в которых
+ *    встречалось имя таблицы, например в статье про MODX);
+ *  - SHOW CREATE TABLE может вернуть квалифицированное имя `database`.`table` —
+ *    имя базы отрезается, иначе пакет встанет только в базу с тем же именем;
+ *  - значения экранируются через db API ($modx->db->escape), а не addslashes();
+ *  - INSERT идут пачками по N строк, чтобы не упереться в max_allowed_packet.
+ */
+if (!defined('IN_MANAGER_MODE') || IN_MANAGER_MODE !== true) { die(); }
 
 class Mysqldumper
 {
-    /**
-     * @var array
-     */
-    public $_dbtables;
-    /**
-     * @var bool
-     */
-    public $_isDroptables;
-    /**
-     * @var string
-     */
+    /** @var string имя базы */
     public $dbname;
-	/**
-     * @var string
-     */
+    /** @var string папка, куда пишется setup.data.sql */
     public $folder;
-    /**
-     * @var string
-     */
-    public $database_server;
 
-    /**
-     * Mysqldumper constructor.
-     * @param string $dbname
-     */
-    public function __construct($dbname,$folder)
+    /** @var array выбранные таблицы */
+    protected $_dbtables = array();
+    /** @var bool добавлять DROP TABLE IF EXISTS */
+    protected $_isDroptables = false;
+
+    public function __construct($dbname, $folder)
     {
-        // Don't drop tables by default.
         $this->dbname = $dbname;
-        $this->folder = $folder;
+        $this->folder = rtrim($folder, '/\\') . '/';
         $this->setDroptables(false);
     }
 
-    /**
-     * If set to true, it will generate 'DROP TABLE IF EXISTS'-statements for each table.
-     *
-     * @param bool $state
-     */
     public function setDroptables($state)
     {
-        $this->_isDroptables = $state;
+        $this->_isDroptables = (bool)$state;
     }
 
-    /**
-     * @param array $dbtables
-     */
-    public function setDBtables($dbtables)
-    {
-        $this->_dbtables = $dbtables;
-    }
-
-    /**
-     * @param string $callBack
-     * @return bool
-     */
-    public function createDump($callBack)
-    {
-        $modx = evolutionCMS();
-        $createtable = array();
-
-        // Set line feed
-        $lf = "\n";
-        $tempfile_path = $modx->config['base_path'] . 'assets/backup/temp.php';
-
-        $result = $modx->db->query('SHOW TABLES');
-        $tables = $this->result2Array(0, $result);
-        foreach ($tables as $tblval) {
-            $result = $modx->db->query("SHOW CREATE TABLE `{$tblval}`");
-            $createtable[$tblval] = $this->result2Array(1, $result);
-        }
-
-        $version = $modx->getVersionData();
-
-        // Set header
-        $output = "#{$lf}";
-        $output .= "# " . addslashes($modx->config['site_name']) . " Database Dump{$lf}";
-        $output .= "# MODX Version:{$version['version']}{$lf}";
-        $output .= "# {$lf}";
-        $output .= "# Host: {$this->database_server}{$lf}";
-        $output .= "# Generation Time: " . $modx->toDateFormat(time()) . $lf;
-        $output .= "# Server version: " . $modx->db->getVersion() . $lf;
-        $output .= "# PHP Version: " . phpversion() . $lf;
-        $output .= "# Database: `{$this->dbname}`{$lf}";
-        $output .= "# Description: " . trim($_REQUEST['backup_title']) . "{$lf}";
-        $output .= "#";
-        file_put_contents($tempfile_path, $output, FILE_APPEND | LOCK_EX);
-        $output = '';
-
-        // Generate dumptext for the tables.
-        if (isset($this->_dbtables) && count($this->_dbtables)) {
-            $this->_dbtables = implode(',', $this->_dbtables);
-        } else {
-            unset($this->_dbtables);
-        }
-        foreach ($tables as $tblval) {
-            // check for selected table
-            if (isset($this->_dbtables)) {
-                if (strstr(",{$this->_dbtables},", ",{$tblval},") === false) {
-                    continue;
-                }
-            }
-            if ($callBack === 'snapshot') {
-                if (!preg_match('@^' . $modx->db->config['table_prefix'] . '@', $tblval)) {
-                    continue;
-                }
-            }
-			
-            $output .= "{$lf}{$lf}# --------------------------------------------------------{$lf}{$lf}";
-            $output .= "#{$lf}# Table structure for table `{$tblval}`{$lf}";
-            $output .= "#{$lf}{$lf}";
-            // Generate DROP TABLE statement when client wants it to.
-            if ($this->isDroptables()) {
-                $output .= "SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0;{$lf}";
-                $output .= "DROP TABLE IF EXISTS `{$tblval}`;{$lf}";
-                $output .= "SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS;{$lf}{$lf}";
-            }
-            $output .= "{$createtable[$tblval][0]};{$lf}";
-            $output .= $lf;
-            $output .= "#{$lf}# Dumping data for table `{$tblval}`{$lf}#{$lf}";
-            $result = $modx->db->select('*', $tblval);
-            $rows = $this->loadObjectList('', $result);
-            foreach ($rows as $row) {
-                $insertdump = $lf;
-                $insertdump .= "INSERT INTO `{$tblval}` VALUES (";
-                $arr = $this->object2Array($row);
-                if( ! is_array($arr)) $arr = array();
-                foreach ($arr as $key => $value) {
-                    if (is_null($value)) {
-                        $value = 'NULL';
-                    } else {
-                        $value = addslashes($value);
-                        $value = str_replace(array(
-                            "\r\n",
-                            "\r",
-                            "\n"
-                        ), '\\n', $value);
-                        $value = "'{$value}'";
-                    }
-                    $insertdump .= $value . ',';
-                }
-                $output .= rtrim($insertdump, ',') . ");\n";
-                if (1048576 < strlen($output)) {
-                    file_put_contents($tempfile_path, $output, FILE_APPEND | LOCK_EX);
-                    $output = '';
-                }
-            }
-            file_put_contents($tempfile_path, $output, FILE_APPEND | LOCK_EX);
-            $output = '';
-        }
-        $output = file_get_contents($tempfile_path);
-        if (!empty($output)) {
-            unlink($tempfile_path);
-        }
-		
-		foreach ($tables as $tblval) 
-		{
-			$tblClear = str_replace($modx->db->config['table_prefix'],'{PREFIX}',$tblval);			
-			$output = str_replace($tblval,$tblClear,$output);
-		}
-				
-		$folder = $this->folder;		
-		if (!is_dir($folder)) mkdir($folder);
-		$fp = fopen($folder.'setup.data.sql', "w");
-		fwrite($fp, $output);	
-		fclose($fp);
-		
-        
-        return true;
-    }
-
-    /**
-     * @param int $numinarray
-     * @param mysqli_result $resource
-     * @return array
-     */
-    public function result2Array($numinarray = 0, $resource)
-    {
-        $modx = evolutionCMS();
-        $array = array();
-        while ($row = $modx->db->getRow($resource, 'num')) {
-            $array[] = $row[$numinarray];
-        }
-        $modx->db->freeResult($resource);
-        return $array;
-    }
-
-    /**
-     * @return bool
-     */
     public function isDroptables()
     {
         return $this->_isDroptables;
     }
 
-    /**
-     * @param string $key
-     * @param mysqli_result $resource
-     * @return array
-     */
-    public function loadObjectList($key = '', $resource)
+    public function setDBtables($dbtables)
+    {
+        $this->_dbtables = is_array($dbtables) ? $dbtables : array();
+    }
+
+    public function createDump($callBack = '')
     {
         $modx = evolutionCMS();
-        $array = array();
-        while ($row = $modx->db->getRow($resource, 'object')) {
-            if ($key) {
-                $array[$row->$key] = $row;
-            } else {
-                $array[] = $row;
-            }
-        }
-        $modx->db->freeResult($resource);
-        return $array;
-    }
+        $prefix = isset($modx->db->config['table_prefix']) ? (string)$modx->db->config['table_prefix'] : '';
+        $lf = "\n";
 
-    /**
-     * @param stdClass $obj
-     * @return array|null
-     */
-    public function object2Array($obj)
-    {
-        $array = null;
-        if (is_object($obj)) {
-            $array = array();
-            foreach (get_object_vars($obj) as $key => $value) {
-                if (is_object($value)) {
-                    $array[$key] = $this->object2Array($value);
+        $this->_dbtables = array_values(array_unique(array_filter(array_map('trim', $this->_dbtables))));
+        if (!count($this->_dbtables)) return false;
+
+        /* в режиме пакета дампим только таблицы этого сайта */
+        if ($callBack === 'snapshot' && $prefix !== '') {
+            $this->_dbtables = array_values(array_filter($this->_dbtables, function ($t) use ($prefix) {
+                return strpos($t, $prefix) === 0;
+            }));
+            if (!count($this->_dbtables)) return false;
+        }
+
+        /* отсеиваем несуществующие таблицы */
+        $tables = array();
+        foreach ($this->_dbtables as $t) {
+            $t = str_replace('`', '', $t);
+            $res = $modx->db->query("SHOW TABLES LIKE '" . $modx->db->escape($t) . "'");
+            if ($modx->db->getRecordCount($res)) $tables[] = $t;
+        }
+        if (!count($tables)) return false;
+
+        /* `modx_table` -> `{PREFIX}table`; при пустом префиксе ничего не подменяем */
+        if ($prefix !== '') {
+            $ph = function ($tbl) use ($prefix) {
+                return '`' . str_replace($prefix, '{PREFIX}', $tbl) . '`';
+            };
+        } else {
+            $ph = function ($tbl) {
+                return '`' . $tbl . '`';
+            };
+        }
+
+        $version = $modx->getVersionData();
+        $output = "#{$lf}";
+        $output .= "# {$modx->config['site_name']} Database Dump{$lf}";
+        $output .= "# MODX Evolution Version: {$version['version']}{$lf}";
+        $output .= "#{$lf}";
+        $output .= "# Host: {$modx->db->config['host']}{$lf}";
+        $output .= "# Generation Time: " . $modx->toDateFormat(time()) . $lf;
+        $output .= "# Server version: " . $modx->db->getVersion() . $lf;
+        $output .= "# PHP Version: " . phpversion() . $lf;
+        $output .= "# Database: `{$this->dbname}`{$lf}";
+        $output .= "# Table prefix: {PREFIX}{$lf}";
+        $output .= "#{$lf}";
+
+        if (!is_dir($this->folder) && !mkdir($this->folder, 0755, true)) return false;
+        $fp = @fopen($this->folder . 'setup.data.sql', 'wb');
+        if (!$fp) return false;
+        fwrite($fp, $output);
+
+        $prefQuoted = $prefix !== '' ? preg_quote($prefix, '/') : null;
+        $rowsPerInsert = 100;
+
+        foreach ($tables as $tbl) {
+            fwrite($fp, "{$lf}{$lf}# --------------------------------------------------------{$lf}{$lf}");
+            fwrite($fp, "#{$lf}# Table structure for table " . $ph($tbl) . "{$lf}#{$lf}{$lf}");
+
+            if ($this->isDroptables()) {
+                fwrite($fp, "SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0;{$lf}");
+                fwrite($fp, "DROP TABLE IF EXISTS " . $ph($tbl) . ";{$lf}");
+                fwrite($fp, "SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS;{$lf}{$lf}");
+            }
+
+            $res = $modx->db->query("SHOW CREATE TABLE `{$tbl}`");
+            $row = $modx->db->getRow($res, 'num');
+            $create = (string)$row[1];
+            /* `database`.`modx_table` -> `modx_table` */
+            $create = preg_replace('/^CREATE TABLE `[^`]+`\./i', 'CREATE TABLE `', $create);
+            /* реальный префикс -> {PREFIX}: и собственное имя таблицы, и внешние ключи */
+            if ($prefQuoted !== null) {
+                $create = preg_replace('/`(' . $prefQuoted . '[A-Za-z0-9_]+)`/', '`{PREFIX}\\1`', $create);
+            }
+            fwrite($fp, $create . ";{$lf}{$lf}");
+            fwrite($fp, "#{$lf}# Dumping data for table " . $ph($tbl) . "{$lf}#{$lf}");
+
+            $res = $modx->db->select('*', '`' . $tbl . '`');
+            $inInsert = 0;
+            $hasRows = false;
+            while ($row = $modx->db->getRow($res, 'object')) {
+                if ($inInsert === 0) {
+                    fwrite($fp, 'INSERT INTO ' . $ph($tbl) . ' VALUES ');
+                    $hasRows = true;
                 } else {
-                    $array[$key] = $value;
+                    fwrite($fp, ",{$lf}");
+                }
+                $values = array();
+                foreach (get_object_vars($row) as $value) {
+                    if (is_null($value)) {
+                        $values[] = 'NULL';
+                    } else {
+                        $value = $modx->db->escape($value);
+                        /* переносы строк внутри значений — литералами \n,
+                           чтобы инсталлер мог резать дамп по ";\n" */
+                        $value = str_replace(array("\r\n", "\r", "\n"), '\\n', $value);
+                        $values[] = "'" . $value . "'";
+                    }
+                }
+                fwrite($fp, '(' . implode(',', $values) . ')');
+                $inInsert++;
+                if ($inInsert >= $rowsPerInsert) {
+                    fwrite($fp, ";{$lf}");
+                    $inInsert = 0;
                 }
             }
+            $modx->db->freeResult($res);
+            if ($hasRows && $inInsert > 0) fwrite($fp, ";{$lf}");
+            if ($hasRows) fwrite($fp, $lf);
         }
-        return $array;
+
+        fclose($fp);
+        return true;
     }
-}
-
-/**
- * @param string $source
- * @param string $result_code
- */
-function import_sql($source, $result_code = 'import_ok')
-{
-    $modx = evolutionCMS(); global $e;
-
-    $rs = null;
-    if ($modx->getLockedElements() !== array()) {
-        $modx->webAlertAndQuit("At least one Resource is still locked or edited right now by any user. Remove locks or ask users to log out before proceeding.");
-    }
-
-    $settings = getSettings();
-
-    if (strpos($source, "\r") !== false) {
-        $source = str_replace(array(
-            "\r\n",
-            "\n",
-            "\r"
-        ), "\n", $source);
-    }
-    $sql_array = preg_split('@;[ \t]*\n@', $source);
-    foreach ($sql_array as $sql_entry) {
-        $sql_entry = trim($sql_entry, "\r\n; ");
-        if (empty($sql_entry)) {
-            continue;
-        }
-        $rs = $modx->db->query($sql_entry);
-    }
-    restoreSettings($settings);
-
-    $modx->clearCache();
-
-    $_SESSION['last_result'] = ($rs !== null) ? null : $modx->db->makeArray($rs);
-    $_SESSION['result_msg'] = $result_code;
-}
-
-/**
- * @param string $dumpstring
- * @return bool
- */
-
-
-/**
- * @param string $dumpstring
- * @return bool
- */
-function snapshot(&$dumpstring)
-{
-    global $path;
-    file_put_contents($path, $dumpstring, FILE_APPEND);
-    return true;
-}
-
-/**
- * @return array
- */
-function getSettings()
-{
-    $modx = evolutionCMS();
-    $tbl_system_settings = $modx->getFullTableName('system_settings');
-
-    $rs = $modx->db->select('setting_name, setting_value', $tbl_system_settings);
-
-    $settings = array();
-    while ($row = $modx->db->getRow($rs)) {
-        switch ($row['setting_name']) {
-            case 'rb_base_dir':
-            case 'filemanager_path':
-            case 'site_url':
-            case 'base_url':
-                $settings[$row['setting_name']] = $row['setting_value'];
-                break;
-        }
-    }
-    return $settings;
-}
-
-/**
- * @param array $settings
- */
-function restoreSettings($settings)
-{
-    $modx = evolutionCMS();
-    $tbl_system_settings = $modx->getFullTableName('system_settings');
-
-    foreach ($settings as $k => $v) {
-        $modx->db->update(array('setting_value' => $v), $tbl_system_settings, "setting_name='{$k}'");
-    }
-}
-
-/**
- * @param string $tpl
- * @param array $ph
- * @return string
- */
-function parsePlaceholder($tpl = '', $ph = array())
-{
-    if (empty($ph) || empty($tpl)) {
-        return $tpl;
-    }
-
-    foreach ($ph as $k => $v) {
-        $k = "[+{$k}+]";
-        $tpl = str_replace($k, $v, $tpl);
-    }
-    return $tpl;
 }
