@@ -1,15 +1,20 @@
 <?php
-$_lang['evopack_module_title'] = 'Module for creating installation packages';
-$_lang['evopack_module_h1'] = 'Creating installation packages';
+$_lang['evopack_module_title'] = 'EvoPack — install package builder';
+$_lang['evopack_module_h1'] = 'Build install package';
 $_lang['evopack_module_main'] = 'Main';
-$_lang['evopack_module_build_package'] = 'Build Package';
-$_lang['evopack_module_formed_packages'] = 'Formed packages';
+$_lang['evopack_module_build_package'] = 'Build package';
+$_lang['evopack_module_formed_packages'] = 'Built packages';
 $_lang['evopack_module_enter_package_name'] = 'Enter package name';
-$_lang['evopack_module_build_a_package'] = 'Build a package';
-$_lang['evopack_module_no_formated_package'] = 'No formed packages';
+$_lang['evopack_module_build_a_package'] = 'Build package';
+$_lang['evopack_module_no_formated_package'] = 'No packages yet';
 $_lang['evopack_module_options'] = 'Options';
-$_lang['evopack_module_save_property_values'] = 'Save property values for snippets, plugins, modules';
-
-// Dev Out
-$_lang['evopack_module_devout_1'] = 'So far only content...(';
-?>
+$_lang['evopack_module_save_property_values'] = 'Save property values of plugins, snippets, modules';
+$_lang['evopack_module_tables'] = 'Database tables';
+$_lang['evopack_module_tables_hint'] = 'Selected tables are written to install/setup.data.sql. They are installed together with the package when the user agrees to install the demo data. Warning: tables with the same names on the target site will be dropped and recreated (the dump contains DROP TABLE IF EXISTS).';
+$_lang['evopack_module_select_all'] = 'Select all';
+$_lang['evopack_module_no_category'] = 'No category';
+$_lang['evopack_module_package_created'] = 'Package created: ';
+$_lang['evopack_module_nothing_selected'] = 'Nothing selected: pick at least one element, file or table.';
+$_lang['evopack_module_nothing_dumped'] = 'None of the selected tables was found in the database.';
+$_lang['evopack_module_zip_error'] = 'Failed to create the zip archive.';
+$_lang['evopack_module_table_protected'] = 'Service table, not included into packages';
